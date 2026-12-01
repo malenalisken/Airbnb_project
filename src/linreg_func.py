@@ -51,6 +51,24 @@ def cross_validate(df, features, target = 'log_price', n_folds = 5, seed = 12):
     
     }
 
+def cross_validate_mean(df, target="log_price", n_folds=5, seed=12):
+    kf = KFold(n_folds, shuffle=True, random_state=seed)
+    fold_scores = []
+
+    for train_idx, test_idx in kf.split(df):
+        y_train = df[target].iloc[train_idx]
+        y_test = df[target].iloc[test_idx]
+
+        y_pred = np.full(len(y_test), y_train.mean())   # same number for every listing
+        fold_scores.append(metrics(y_test, y_pred))
+
+    scores = pd.DataFrame(fold_scores)
+    return {"n":    len(df),
+            "r2":   scores["r2"].mean(),   "r2_std":   scores["r2"].std(),
+            "rmse": scores["rmse"].mean(), "rmse_std": scores["rmse"].std(),
+            "mae":  scores["mae"].mean(),  "mae_std":  scores["mae"].std()}
+
+
 def coefficients(df, features, target = 'log_price'):
     #features must be passed a list even if only one var
     model = LinearRegression().fit(df[features], df[target])
