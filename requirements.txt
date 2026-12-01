@@ -8,4 +8,5 @@ joblib==1.6.0
 ipykernel==7.4.0
 streamlit
 google-genai
-
+ipywidgets
+markdown
