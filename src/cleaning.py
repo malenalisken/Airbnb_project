@@ -1,7 +1,11 @@
+'''
+clean(...) : selects the features used in the project, removes invalid listings and outliers,
+             creates n_nights, days_til_checkin, is_house, neighbourhood dummies and log transforms.
+             The reasoning behind each step is in notebooks/01_eda.ipynb
+'''
 
 import numpy as np
 import pandas as pd
-
 
 
 def clean(df):
@@ -55,9 +59,6 @@ def clean(df):
     df_c['last_scraped'] = pd.to_datetime(df_c['last_scraped'])
     df_c['days_til_checkin'] = (df_c['price_quote_checkin_date'] - df_c['last_scraped']).dt.days
     df_c = df_c.drop(columns = ['last_scraped'])
-
-    #Checkin month based on checkin date
-    df_c['checkin_month'] = df_c['price_quote_checkin_date'].dt.month
 
     df_c = df_c.drop(columns = ['price_quote_checkout_date', 'price_quote_checkin_date'])
 

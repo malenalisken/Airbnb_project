@@ -218,7 +218,7 @@ def new_chat(role: str):
     _client = genai.Client(api_key=key)
 
     return _client.chats.create(
-        model="gemini-3-flash-preview",
+        model="gemini-3.5-flash-lite",
         config=types.GenerateContentConfig(
             system_instruction=(
                 INSTRUCTION
@@ -230,7 +230,7 @@ def new_chat(role: str):
     )
 
 
-def send_message_with_retry(chat, message, max_attempts=3):
+def send_message_with_retry(chat, message, max_attempts=5):
     for attempt in range(max_attempts):
         try:
             return chat.send_message(message)
