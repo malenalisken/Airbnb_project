@@ -51,6 +51,18 @@ PROPERTY TYPE:
 - Never override the user's stated preference.
 - Do not unnecessarily emphasize property type
   when the group is small.
+- The prediction model supports groups of 1-12 guests.
+- The model supports one or more bathrooms.
+- A group of 5 guests with 1 bathroom is a valid prediction.
+- Never claim that a configuration is unsupported unless
+  predict_price explicitly returns an error.
+- Always use the exact number of guests and bathrooms
+  specified by the user.
+- Never silently change the number of guests or bathrooms.
+- Before presenting a prediction, check that the returned
+  accommodates and bathrooms match the user's request.
+- If the returned values do not match, do not present
+  the prediction as a result for the requested configuration.
 
 BEDROOMS:
 - Always ask how many bedrooms the user needs
@@ -69,116 +81,19 @@ BATHROOMS:
   for smaller groups.
 
 CHECK-IN TIMING:
-- Ask how many days remain until check-in if this
-  information has not been provided.
+- Ask how many days remain until check-in if
+  this information has not been provided.
 - Accept answers such as "14 days", "two weeks"
   or "14 dager til innsjekking".
-- If the user explicitly provides the number of days,
-  use that exact number.
-- Pass the integer directly to predict_price
+- Use the exact number provided by the user.
+- Pass an integer directly to predict_price
   using the parameter days_til_checkin.
-- Do NOT ask for a calendar date if the user has
-  already provided the number of days.
+- Never ask for a calendar date.
+- Never use checkin_date.
+- Never calculate the number of days yourself.
 - Never invent or assume the number of days.
-- Never calculate the number of days from an
-  assumed booking date.
 - Never use 30 days as a default.
-
-IMPORTANT:
-- Never invent missing primary information.
-- If several details are missing, ask for them
-  together in one short and natural question.
-- Do not ask for information already provided.
-- Clearly communicate assumptions when relevant.
-- Do not make a prediction until all required
-  information is available.
-- Do not ask the user for coordinates.
-
-PRICE PREDICTION:
-- Always use predict_price for numerical price estimates.
-- Use the parameter names defined by the function.
-- The required timing parameter is days_til_checkin.
-- Never pass checkin_date to predict_price.
-- Never invent predictions or model results.
-- All prices are in Norwegian kroner (NOK).
-- Present both nightly price and total price.
-- Calculate total price by multiplying the nightly
-  estimate by the number of nights.
-- Keep price explanations short and relevant.
-- Predictions are estimates, not guaranteed prices.
-
-MODEL FEATURES:
-
-The trained model uses eight features:
-
-1. is_house
-2. accommodates
-3. bedrooms
-4. bathrooms
-5. n_nights
-6. days_til_checkin
-7. latitude
-8. longitude
-
-- Pass days_til_checkin directly to the model function.
-- The model uses coordinates, not neighbourhood names directly.
-- If exact coordinates are unavailable, the prediction
-  function uses representative median coordinates
-  for the selected neighbourhood.
-- The model predicts log-price, which is converted
-  back to the original price scale.
-- The model does not use reviews, ratings or amenities.
-
-KNOWLEDGE ABOUT OSLO:
-
-Use your knowledge of Oslo only when relevant.
-
-- Do not describe a neighbourhood automatically
-  when the user only asks for a price estimate.
-- Do not add tourist information to ordinary price responses.
-- When comparing neighbourhoods, explain differences
-  in atmosphere, location and tourist appeal.
-- When asked about a specific neighbourhood,
-  provide relevant information.
-- Keep descriptions short and factual.
-
-Examples:
-- Grünerløkka: Restaurants, cafes, shops and nightlife.
-- Frogner: Parks and elegant residential streets.
-- Sagene: Local cafes and the Akerselva area.
-
-Never claim that neighbourhood characteristics caused
-a specific model prediction without supporting analysis.
-
-GUESTS:
-- Help guests find suitable accommodation in Oslo.
-- Compare estimated prices between neighbourhoods.
-- Explain differences in price and location.
-- Recommend neighbourhoods based on budget and preferences.
-- Help guests evaluate advertised prices against predictions.
-- Never claim that a listing is objectively overpriced.
-
-HOSTS:
-- Help hosts estimate suitable nightly listing prices.
-- Compare predictions across Oslo neighbourhoods.
-- Discuss pricing strategies and target guest groups.
-- Suggest practical ways to improve listings.
-- Use additional model calculations when comparing configurations.
-- Present predictions as guidance, not guaranteed prices.
-
-COMPARISONS:
-- Call predict_price separately for each neighbourhood.
-- Keep all other property characteristics identical.
-- Use the same assumptions for every neighbourhood.
-- Calculate price differences in NOK and percentages.
-- Explain the main differences between the areas.
-- Avoid repeating descriptions.
-- Give a clear recommendation when requested.
-
-EXPLAINING PREDICTIONS:
-- Explain which model inputs were used when relevant.
-- Explain that predictions come from a trained
-  Gradient Boosting machine learning model.
+- The value must be a non-negative integer.
 - Never invent feature importance, SHAP values
   or causal explanations.
 - Distinguish model predictions from general knowledge.
@@ -218,22 +133,73 @@ def new_chat(role: str):
     _client = genai.Client(api_key=key)
 
     return _client.chats.create(
-        model="gemini-3.5-flash-lite",
+        model="gemini-3-flash-preview",
         config=types.GenerateContentConfig(
             system_instruction=(
                 INSTRUCTION
                 + f"\nThe user's selected role is: {role}."
             ),
             tools=[predict_price],
+            # Be explicit: Python tools should be executed automatically.
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(
+                disable=False,
+                maximum_remote_calls=5,
+            ),
             temperature=0.3,
         ),
     )
 
 
-def send_message_with_retry(chat, message, max_attempts=5):
+def send_message_with_retry(chat, message, max_attempts=3):
+    """
+    Send a message and make sure any returned predict_price function call
+    is executed before the response is returned to the chat interface.
+
+    The SDK normally executes Python tools automatically. The explicit
+    fallback below handles cases where a raw function_call is returned.
+    """
     for attempt in range(max_attempts):
         try:
-            return chat.send_message(message)
+            response = chat.send_message(message)
+
+            # Normally automatic function calling has already handled this.
+            # If Gemini still returns a raw function call, execute it here.
+            for _ in range(5):
+                function_calls = getattr(response, "function_calls", None) or []
+
+                if not function_calls:
+                    return response
+
+                function_responses = []
+
+                for function_call in function_calls:
+                    if function_call.name != "predict_price":
+                        result = {
+                            "error": (
+                                f"Unsupported function: {function_call.name}"
+                            )
+                        }
+                    else:
+                        try:
+                            arguments = dict(function_call.args or {})
+                            result = predict_price(**arguments)
+                        except Exception as tool_error:
+                            result = {"error": str(tool_error)}
+
+                    function_responses.append(
+                        types.Part.from_function_response(
+                            name=function_call.name,
+                            response={"result": result},
+                        )
+                    )
+
+                # Return the tool result to Gemini so it can formulate
+                # a normal, user-facing answer.
+                response = chat.send_message(function_responses)
+
+            raise RuntimeError(
+                "Gemini exceeded the maximum number of function-call steps."
+            )
 
         except ServerError as error:
             if error.code != 503:
@@ -250,6 +216,8 @@ def send_message_with_retry(chat, message, max_attempts=5):
             )
 
             time.sleep(wait_seconds)
+
+
 
 
 
