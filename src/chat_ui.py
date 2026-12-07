@@ -1,3 +1,34 @@
+
+"""User interface for the Oslo Airbnb Price Assistant."""
+
+import ipywidgets as widgets
+from IPython.display import display, HTML, clear_output
+from html import escape
+import markdown
+
+from agent import new_chat, send_message_with_retry
+
+
+# --------------------------------------------------
+# LANGUAGE AND ROLE SETTINGS
+# --------------------------------------------------
+
+language = widgets.ToggleButtons(
+    options=[("Norsk", "no"), ("English", "en")],
+    value="no",
+    description="Språk:"
+)
+
+role = widgets.ToggleButtons(
+    options=[
+        ("Gjest / Guest", "Gjest"),
+        ("Utleier / Host", "Utleier")
+    ],
+    value="Gjest",
+    description="Rolle:"
+)
+
+
 # --------------------------------------------------
 # CHAT COMPONENTS
 # --------------------------------------------------
@@ -82,20 +113,212 @@ def update_labels():
     </div>
     """
 
+
+# --------------------------------------------------
+# FORMAT AI RESPONSES USING MARKDOWN
+# --------------------------------------------------
+
+def format_message(content):
+
+    safe_content = escape(str(content))
+
+    return markdown.markdown(
+        safe_content,
+        extensions=[
+            "fenced_code",
+            "tables",
+            "nl2br"
+        ]
+    )
+
+
+# --------------------------------------------------
+# DISPLAY CHAT HISTORY
+# --------------------------------------------------
+
+def show_messages():
+
+    with history:
+
+        clear_output(wait=True)
+
+        for sender, content in messages:
+
+            is_user = sender == "user"
+
+            alignment = "right" if is_user else "left"
+
+            color = (
+                "#dbeafe" if is_user else "#f1f5f9"
+            )
+
+            name = (
+                ("Du" if language.value == "no" else "You")
+                if is_user else "AI Assistant"
+            )
+
+            formatted_content = format_message(content)
+
+            display(HTML(f"""
+            <div style="
+                text-align:{alignment};
+                margin:12px 0;
+            ">
+                <div style="
+                    display:inline-block;
+                    max-width:85%;
+                    text-align:left;
+                    background:{color};
+                    color:#172033;
+                    padding:12px 16px;
+                    border-radius:14px;
+                    overflow-wrap:anywhere;
+                ">
+                    <b>{name}</b>
+                    <div style="
+                        margin-top:8px;
+                        line-height:1.5;
+                    ">
+                        {formatted_content}
+                    </div>
+                </div>
+            </div>
+            """))
+
+
+# --------------------------------------------------
+# START OR RESET CONVERSATION
+# --------------------------------------------------
+
+def reset_chat(change=None):
+
+    global chat
+
+    messages.clear()
+
+    chat = new_chat(role.value)
+
+    status.value = ""
+
+    update_labels()
+    show_messages()
+
+
+# --------------------------------------------------
+# LANGUAGE CHANGE
+# --------------------------------------------------
+
+def change_language(change):
+
+    update_labels()
+    show_messages()
+
+
+# --------------------------------------------------
+# EXTRACT FUNCTION CALL INFORMATION
+# --------------------------------------------------
+
+def get_function_calls(response):
+
+    calls = []
+
+    for candidate in (response.candidates or []):
+
+        if candidate.content is None:
+            continue
+
+        for part in (candidate.content.parts or []):
+
+            if part.function_call:
+
+                calls.append(
+                    part.function_call.name
+                )
+
+    return calls
+
+
+# --------------------------------------------------
+# SEND MESSAGE
+# --------------------------------------------------
+
+def send_message(button):
+
+    if send_button.disabled:
+        return
+
+    question = message_box.value.strip()
+
+    if not question:
+        return
+
+    if chat is None:
+        return
+
+    message_box.value = ""
+
+    messages.append(("user", question))
+
+    show_messages()
+
+    send_button.disabled = True
+    message_box.disabled = True
+
+    norwegian = language.value == "no"
+
+    status.value = (
+        "<p style='color:#64748b'>"
+        "AI-assistenten skriver ..."
+        "</p>"
+        if norwegian else
+        "<p style='color:#64748b'>"
+        "AI assistant is typing ..."
+        "</p>"
+    )
+
+    try:
+
+        selected_language = (
+            "Norwegian" if norwegian else "English"
+        )
+
+        prompt = (
+            f"Please answer in {selected_language}.\n\n"
+            f"{question}"
+        )
+
+        response = send_message_with_retry(
+            chat,
+            prompt
+        )
+
+        answer = response.text
+
+        if not answer:
+
+            call_names = get_function_calls(response)
+
+            if call_names:
+
                 answer = (
-                    "Gemini returnerte et funksjonskall som ikke ble "
-                    f"behandlet: {call_names}. Kontroller funksjonsintegrasjonen."
+                    "Gemini returnerte et funksjonskall "
+                    "som ikke ble behandlet: "
+                    f"{', '.join(call_names)}. "
+                    "Kontroller funksjonsintegrasjonen i agent.py."
                     if norwegian else
                     "Gemini returned an unhandled function call: "
-                    f"{call_names}. Check the function integration."
+                    f"{', '.join(call_names)}. "
+                    "Check the function integration in agent.py."
                 )
+
             else:
+
                 answer = (
-                    "Jeg mottok et tomt svar fra Gemini. Prøv igjen. "
-                    "Hvis problemet fortsetter, kontroller API- og modelltilgangen."
+                    "Jeg mottok et tomt svar fra Gemini. "
+                    "Prøv igjen."
                     if norwegian else
-                    "Gemini returned an empty response. Please try again. "
-                    "If the problem continues, check API and model access."
+                    "Gemini returned an empty response. "
+                    "Please try again."
                 )
 
         messages.append(("assistant", answer))
@@ -127,6 +350,8 @@ def update_labels():
             )
 
         else:
+
+            print("Chat error:", repr(error))
 
             answer = (
                 "Noe gikk galt. Prøv igjen om litt."
@@ -187,6 +412,7 @@ def launch_chat():
     )
 
     launched = True
+
 
 
 
