@@ -125,10 +125,7 @@ def new_chat(role: str):
     key = os.getenv("GEMINI_API_KEY")
 
     if not key:
-        raise RuntimeError(
-            "GEMINI_API_KEY is missing. "
-            "Add the API key as an environment variable."
-        )
+        raise RuntimeError("GEMINI_API_KEY is missing.")
 
     _client = genai.Client(api_key=key)
 
