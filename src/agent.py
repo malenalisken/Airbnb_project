@@ -119,13 +119,16 @@ IMPORTANT:
 _client = None
 
 
+
 def new_chat(role: str):
     global _client
 
     key = os.getenv("GEMINI_API_KEY")
 
     if not key:
-        raise RuntimeError("GEMINI_API_KEY is missing.")
+        raise RuntimeError(
+            "GEMINI_API_KEY is missing."
+        )
 
     _client = genai.Client(api_key=key)
 
@@ -137,13 +140,15 @@ def new_chat(role: str):
                 + f"\nThe user's selected role is: {role}."
             ),
             tools=[predict_price],
-            automatic_function_calling=types.AutomaticFunctionCallingConfig(
-                disable=False,
-                maximum_remote_calls=5
+            automatic_function_calling=(
+                types.AutomaticFunctionCallingConfig(
+                    maximum_remote_calls=5
+                )
             ),
             temperature=0.3,
         ),
     )
+
 
 
 def send_message_with_retry(chat, message, max_attempts=3):
