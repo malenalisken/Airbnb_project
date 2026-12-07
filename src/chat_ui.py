@@ -1,7 +1,9 @@
 
 """User interface for the Oslo Airbnb Price Assistant."""
 
+import traceback
 import ipywidgets as widgets
+
 from IPython.display import display, HTML, clear_output
 from html import escape
 import markdown
@@ -115,7 +117,7 @@ def update_labels():
 
 
 # --------------------------------------------------
-# FORMAT AI RESPONSES USING MARKDOWN
+# FORMAT AI RESPONSES
 # --------------------------------------------------
 
 def format_message(content):
@@ -187,35 +189,31 @@ def show_messages():
 
 
 # --------------------------------------------------
-# START OR RESET CONVERSATION
+# EXTRACT TEXT FROM GEMINI RESPONSE
 # --------------------------------------------------
 
-def reset_chat(change=None):
+def get_response_text(response):
 
-    global chat
+    if response.text:
+        return response.text
 
-    messages.clear()
+    text_parts = []
 
-    chat = new_chat(role.value)
+    for candidate in (response.candidates or []):
 
-    status.value = ""
+        if candidate.content is None:
+            continue
 
-    update_labels()
-    show_messages()
+        for part in (candidate.content.parts or []):
 
+            if part.text:
+                text_parts.append(part.text)
 
-# --------------------------------------------------
-# LANGUAGE CHANGE
-# --------------------------------------------------
-
-def change_language(change):
-
-    update_labels()
-    show_messages()
+    return "\n".join(text_parts).strip()
 
 
 # --------------------------------------------------
-# EXTRACT FUNCTION CALL INFORMATION
+# CHECK FOR UNHANDLED FUNCTION CALLS
 # --------------------------------------------------
 
 def get_function_calls(response):
@@ -230,12 +228,49 @@ def get_function_calls(response):
         for part in (candidate.content.parts or []):
 
             if part.function_call:
-
-                calls.append(
-                    part.function_call.name
-                )
+                calls.append(part.function_call.name)
 
     return calls
+
+
+# --------------------------------------------------
+# START OR RESET CONVERSATION
+# --------------------------------------------------
+
+def reset_chat(change=None):
+
+    global chat
+
+    messages.clear()
+
+    try:
+        chat = new_chat(role.value)
+        status.value = ""
+
+    except Exception as error:
+
+        chat = None
+
+        print("CHAT INITIALIZATION ERROR:")
+        traceback.print_exc()
+
+        messages.append((
+            "assistant",
+            f"Kunne ikke starte chatten: {type(error).__name__}: {error}"
+        ))
+
+    update_labels()
+    show_messages()
+
+
+# --------------------------------------------------
+# LANGUAGE CHANGE
+# --------------------------------------------------
+
+def change_language(change):
+
+    update_labels()
+    show_messages()
 
 
 # --------------------------------------------------
@@ -253,12 +288,16 @@ def send_message(button):
         return
 
     if chat is None:
+        messages.append((
+            "assistant",
+            "Chatten er ikke startet. Prøv å velge rolle på nytt."
+        ))
+        show_messages()
         return
 
     message_box.value = ""
 
     messages.append(("user", question))
-
     show_messages()
 
     send_button.disabled = True
@@ -267,13 +306,9 @@ def send_message(button):
     norwegian = language.value == "no"
 
     status.value = (
-        "<p style='color:#64748b'>"
-        "AI-assistenten skriver ..."
-        "</p>"
+        "<p style='color:#64748b'>AI-assistenten skriver ...</p>"
         if norwegian else
-        "<p style='color:#64748b'>"
-        "AI assistant is typing ..."
-        "</p>"
+        "<p style='color:#64748b'>AI assistant is typing ...</p>"
     )
 
     try:
@@ -292,38 +327,28 @@ def send_message(button):
             prompt
         )
 
-        answer = response.text
+        answer = get_response_text(response)
 
         if not answer:
 
             call_names = get_function_calls(response)
 
             if call_names:
-
-                answer = (
-                    "Gemini returnerte et funksjonskall "
-                    "som ikke ble behandlet: "
-                    f"{', '.join(call_names)}. "
-                    "Kontroller funksjonsintegrasjonen i agent.py."
-                    if norwegian else
-                    "Gemini returned an unhandled function call: "
-                    f"{', '.join(call_names)}. "
-                    "Check the function integration in agent.py."
+                raise RuntimeError(
+                    "Unhandled function calls: "
+                    + ", ".join(call_names)
                 )
 
-            else:
-
-                answer = (
-                    "Jeg mottok et tomt svar fra Gemini. "
-                    "Prøv igjen."
-                    if norwegian else
-                    "Gemini returned an empty response. "
-                    "Please try again."
-                )
+            raise RuntimeError(
+                "Gemini returned an empty response."
+            )
 
         messages.append(("assistant", answer))
 
     except Exception as error:
+
+        print("\nCHAT ERROR:")
+        traceback.print_exc()
 
         error_code = getattr(error, "code", None)
         error_text = str(error)
@@ -332,11 +357,10 @@ def send_message(button):
 
             answer = (
                 "Gemini har nådd API-kvoten. "
-                "Vent til Google tillater nye forespørsler, "
-                "og prøv igjen."
+                "Vent litt før du prøver igjen."
                 if norwegian else
                 "Gemini has reached its API quota. "
-                "Please wait until Google allows new requests."
+                "Please wait before trying again."
             )
 
         elif error_code == 503 or "503" in error_text:
@@ -351,12 +375,9 @@ def send_message(button):
 
         else:
 
-            print("Chat error:", repr(error))
-
             answer = (
-                "Noe gikk galt. Prøv igjen om litt."
-                if norwegian else
-                "Something went wrong. Please try again shortly."
+                f"En feil oppstod: {type(error).__name__}\n\n"
+                f"{error}"
             )
 
         messages.append(("assistant", answer))
@@ -412,6 +433,7 @@ def launch_chat():
     )
 
     launched = True
+
 
 
 
