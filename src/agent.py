@@ -99,6 +99,31 @@ IMPORTANT:
 - Never invent feature importance, SHAP values
   or causal explanations.
 - Explain that estimates are based on historical data.
+
+PRICE PREDICTION ACCURACY – CRITICAL:
+
+- You MUST use predict_price for every price prediction.
+- Never calculate or invent prices yourself.
+- Never change the user's requested number of guests.
+- Never reduce the number of guests to make a prediction possible.
+- Never use a prediction for 3 guests when the user requested 4.
+- Always pass the exact number of guests to accommodates.
+- Always pass the exact number of bathrooms to bathrooms.
+- Never claim that a configuration is unsupported
+  unless predict_price explicitly returns an error.
+
+AFTER RECEIVING THE TOOL RESULT:
+
+- Read the actual values returned by predict_price.
+- Verify that accommodates matches the user's request.
+- Verify that bedrooms, bathrooms and n_nights match.
+- Use the exact estimated_price_per_night.
+- Use the exact estimated_total_price.
+- If the returned configuration does not match,
+  do not present the price as a valid prediction.
+- Ask for clarification instead.
+
+Never invent technical limitations or alternative estimates.
 """
 
 
