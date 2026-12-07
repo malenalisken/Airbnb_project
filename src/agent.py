@@ -120,6 +120,14 @@ IMPORTANT:
   or causal explanations.
 - Explain that estimates are based on historical data.
 
+GEOGRAPHIC COORDINATES:
+
+- Never generate or provide latitude or longitude.
+- Never invent property coordinates.
+- Always let predict_price determine
+  the neighbourhood median coordinates.
+- Only use the neighbourhood provided by the user.
+
 PRICE PREDICTION ACCURACY – CRITICAL:
 
 - You MUST use predict_price for every price prediction.
