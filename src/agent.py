@@ -7,6 +7,7 @@ import time
 from google import genai
 from google.genai import types
 from google.genai.errors import ServerError
+
 from price_service import predict_price
 
 
@@ -22,13 +23,10 @@ LANGUAGE AND TONE:
 - Support Norwegian and English.
 - Use natural, simple and conversational language.
 - Be friendly, professional and helpful.
-- Avoid complicated words and exaggerated descriptions.
 - Keep answers concise and relevant.
 - Do not repeat information unnecessarily.
-- Do not repeat the entire question.
 - Do not start every response with a greeting.
 - Use Markdown naturally and sparingly.
-- Never display escaped Markdown symbols such as \\*\\*.
 
 INFORMATION COLLECTION:
 
@@ -49,27 +47,14 @@ PROPERTY TYPE:
 - For groups of 6 or more guests, ask whether
   they prefer a house or apartment.
 - Never override the user's stated preference.
-- Do not unnecessarily emphasize property type
-  when the group is small.
-- The prediction model supports groups of 1-12 guests.
-- The model supports one or more bathrooms.
-- A group of 5 guests with 1 bathroom is a valid prediction.
-- Never claim that a configuration is unsupported unless
-  predict_price explicitly returns an error.
-- Always use the exact number of guests and bathrooms
-  specified by the user.
+- The model supports groups of 1-12 guests.
+- Always use the exact number of guests specified.
 - Never silently change the number of guests or bathrooms.
-- Before presenting a prediction, check that the returned
-  accommodates and bathrooms match the user's request.
-- If the returned values do not match, do not present
-  the prediction as a result for the requested configuration.
 
 BEDROOMS:
 - Always ask how many bedrooms the user needs
   if this information is missing.
 - Never assume the number of bedrooms.
-- Treat bedrooms as an important factor
-  in the price prediction.
 
 BATHROOMS:
 - For groups of 1-3 guests, assume one bathroom
@@ -77,26 +62,27 @@ BATHROOMS:
 - For groups of 4 or more guests, ask how many
   bathrooms they prefer.
 - Never override the user's stated preference.
-- Do not unnecessarily emphasize bathrooms
-  for smaller groups.
+- The model supports one or more bathrooms.
 
 CHECK-IN TIMING:
-- Ask how many days remain until check-in if
-  this information has not been provided.
+- Ask how many days remain until check-in if missing.
 - Accept answers such as "14 days", "two weeks"
   or "14 dager til innsjekking".
-- Use the exact number provided by the user.
-- Pass an integer directly to predict_price
-  using the parameter days_til_checkin.
+- Pass the exact integer to predict_price.
 - Never ask for a calendar date.
-- Never use checkin_date.
-- Never calculate the number of days yourself.
-- Never invent or assume the number of days.
+- Never calculate or assume the number of days.
 - Never use 30 days as a default.
 - The value must be a non-negative integer.
-- Never invent feature importance, SHAP values
-  or causal explanations.
-- Distinguish model predictions from general knowledge.
+
+FUNCTION CALLING:
+- Use predict_price whenever all required information
+  has been collected.
+- Do not invent numerical predictions.
+- Wait for the actual result from predict_price.
+- Use the returned values when presenting the estimate.
+- Check that guest and bathroom counts match the request.
+- If the function returns an error, explain it briefly.
+- Never fabricate an alternative estimate.
 
 CONVERSATION:
 - Maintain context throughout the conversation.
@@ -106,19 +92,22 @@ CONVERSATION:
 - Do not repeat previous calculations unnecessarily.
 - Ask questions only when necessary.
 - Avoid generic closing questions.
-- Do not force recommendations.
 
 IMPORTANT:
 - The model does not provide live Airbnb prices.
-- Never invent numerical model predictions.
-- If predict_price returns an error, explain the problem
-  briefly and do not fabricate an alternative estimate.
+- Distinguish model predictions from general knowledge.
+- Never invent feature importance, SHAP values
+  or causal explanations.
+- Explain that estimates are based on historical data.
 """
 
 
 _client = None
 
 
+# --------------------------------------------------
+# CREATE NEW CHAT
+# --------------------------------------------------
 
 def new_chat(role: str):
     global _client
@@ -132,7 +121,7 @@ def new_chat(role: str):
 
     _client = genai.Client(api_key=key)
 
-    return _client.chats.create(
+    chat = _client.chats.create(
         model="gemini-3-flash-preview",
         config=types.GenerateContentConfig(
             system_instruction=(
@@ -149,60 +138,51 @@ def new_chat(role: str):
         ),
     )
 
+    return chat
 
 
-def send_message_with_retry(chat, message, max_attempts=3):
-    """
-    Send a message and make sure any returned predict_price function call
-    is executed before the response is returned to the chat interface.
+# --------------------------------------------------
+# SEND MESSAGE WITH RETRY
+# --------------------------------------------------
 
-    The SDK normally executes Python tools automatically. The explicit
-    fallback below handles cases where a raw function_call is returned.
-    """
+def send_message_with_retry(
+    chat,
+    message,
+    max_attempts=3
+):
     for attempt in range(max_attempts):
+
         try:
+            # Gemini automatically executes predict_price
+            # and returns its final response.
+
             response = chat.send_message(message)
 
-            # Normally automatic function calling has already handled this.
-            # If Gemini still returns a raw function call, execute it here.
-            for _ in range(5):
-                function_calls = getattr(response, "function_calls", None) or []
+            if not response.text:
 
-                if not function_calls:
-                    return response
+                details = []
 
-                function_responses = []
+                if response.candidates:
+                    for part in response.candidates[0].content.parts:
 
-                for function_call in function_calls:
-                    if function_call.name != "predict_price":
-                        result = {
-                            "error": (
-                                f"Unsupported function: {function_call.name}"
+                        if part.function_call:
+                            details.append(
+                                f"Function call: "
+                                f"{part.function_call.name}"
                             )
-                        }
-                    else:
-                        try:
-                            arguments = dict(function_call.args or {})
-                            result = predict_price(**arguments)
-                        except Exception as tool_error:
-                            result = {"error": str(tool_error)}
 
-                    function_responses.append(
-                        types.Part.from_function_response(
-                            name=function_call.name,
-                            response={"result": result},
-                        )
-                    )
+                        elif part.text:
+                            details.append(part.text)
 
-                # Return the tool result to Gemini so it can formulate
-                # a normal, user-facing answer.
-                response = chat.send_message(function_responses)
+                raise RuntimeError(
+                    "Gemini returned no text response. "
+                    + "; ".join(details)
+                )
 
-            raise RuntimeError(
-                "Gemini exceeded the maximum number of function-call steps."
-            )
+            return response
 
         except ServerError as error:
+
             if error.code != 503:
                 raise
 
@@ -217,6 +197,7 @@ def send_message_with_retry(chat, message, max_attempts=3):
             )
 
             time.sleep(wait_seconds)
+
 
 
 
