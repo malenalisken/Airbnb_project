@@ -8,7 +8,7 @@ from google import genai
 from google.genai import types
 from google.genai.errors import ServerError
 
-from price_service import predict_price
+from price_service import predict_price as _predict_price
 
 
 INSTRUCTION = """
