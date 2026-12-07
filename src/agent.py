@@ -140,6 +140,10 @@ def new_chat(role: str):
                 + f"\nThe user's selected role is: {role}."
             ),
             tools=[predict_price],
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(
+                disable=False,
+                maximum_remote_calls=5
+            ),
             temperature=0.3,
         ),
     )
