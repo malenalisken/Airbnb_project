@@ -153,33 +153,60 @@ def send_message_with_retry(
     for attempt in range(max_attempts):
 
         try:
-            # Gemini automatically executes predict_price
-            # and returns its final response.
-
             response = chat.send_message(message)
 
-            if not response.text:
+            # Handle function calls manually if necessary
+            for _ in range(5):
 
-                details = []
+                function_call = None
 
                 if response.candidates:
-                    for part in response.candidates[0].content.parts:
+                    for candidate in response.candidates:
+                        for part in candidate.content.parts:
 
-                        if part.function_call:
-                            details.append(
-                                f"Function call: "
-                                f"{part.function_call.name}"
-                            )
+                            if part.function_call:
+                                function_call = part.function_call
+                                break
 
-                        elif part.text:
-                            details.append(part.text)
+                        if function_call:
+                            break
 
-                raise RuntimeError(
-                    "Gemini returned no text response. "
-                    + "; ".join(details)
+                # Return when Gemini has produced a text response
+                if function_call is None:
+
+                    if response.text:
+                        return response
+
+                    raise RuntimeError(
+                        "Gemini returned an empty response."
+                    )
+
+                # Execute predict_price
+                if function_call.name == "predict_price":
+
+                    arguments = dict(function_call.args or {})
+                    result = predict_price(**arguments)
+
+                else:
+                    result = {
+                        "error": (
+                            f"Unknown function: {function_call.name}"
+                        )
+                    }
+
+                # Send function result back to Gemini
+                function_response_part = types.Part.from_function_response(
+                    name=function_call.name,
+                    response={"result": result}
                 )
 
-            return response
+                response = chat.send_message(
+                    function_response_part
+                )
+
+            raise RuntimeError(
+                "Maximum number of function calls exceeded."
+            )
 
         except ServerError as error:
 
@@ -198,6 +225,7 @@ def send_message_with_retry(
 
             time.sleep(wait_seconds)
 
+    raise RuntimeError("Gemini request failed.")
 
 
 
