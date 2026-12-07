@@ -10,6 +10,26 @@ from google.genai.errors import ServerError
 
 from price_service import predict_price as _predict_price
 
+def predict_price(
+    area: str,
+    accommodates: int,
+    bedrooms: int,
+    n_nights: int,
+    days_til_checkin: int,
+    is_house: bool | None = None,
+    bathrooms: float | None = None
+) -> dict:
+
+    return _predict_price(
+        area=area,
+        accommodates=accommodates,
+        bedrooms=bedrooms,
+        n_nights=n_nights,
+        days_til_checkin=days_til_checkin,
+        is_house=is_house,
+        bathrooms=bathrooms
+    )
+
 
 INSTRUCTION = """
 You are an intelligent and helpful Airbnb advisor for Oslo, Norway.
